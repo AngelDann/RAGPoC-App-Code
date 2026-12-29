@@ -4,6 +4,7 @@ import sys
 
 block_cipher = None
 
+IS_WIN = sys.platform == 'win32'
 ROOT = Path.cwd()
 APP_NAME = 'RAGPoC'
 # Shown by Windows itself: the SmartScreen and UAC dialogs a first-time user sees read the
@@ -122,9 +123,11 @@ hiddenimports = own_packages + [
     'truststore',
     'asgiref',
     'webview',
-    'webview.platforms.winforms',
-    'webview.platforms.edgechromium',
-    'clr_loader',
+    *(
+        ['webview.platforms.winforms', 'webview.platforms.edgechromium', 'clr_loader']
+        if IS_WIN
+        else ['webview.platforms.gtk']
+    ),
     'docx',
     'openpyxl',
     'pptx',
@@ -170,9 +173,11 @@ def _version_tuple(version):
 # ASCII only on purpose: this text is parsed and then written into PE string resources, where a
 # stray non-ASCII character fails at build time rather than in anything a test would catch.
 _vers = _version_tuple(APP_VERSION)
-version_file = ROOT / 'build' / 'file_version_info.txt'
-version_file.parent.mkdir(parents=True, exist_ok=True)
-version_file.write_text(f"""VSVersionInfo(
+version_file = None
+if IS_WIN:
+    version_file = ROOT / 'build' / 'file_version_info.txt'
+    version_file.parent.mkdir(parents=True, exist_ok=True)
+    version_file.write_text(f"""VSVersionInfo(
   ffi=FixedFileInfo(filevers={_vers}, prodvers={_vers},
                     mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
@@ -222,8 +227,8 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=str(ROOT / 'assets' / 'ragpoc.ico'),
-    version=str(version_file),
+    icon=str(ROOT / 'assets' / 'ragpoc.ico') if IS_WIN else None,
+    version=str(version_file) if version_file is not None else None,
 )
 
 # Produces dist/RAGPoC/RAGPoC.exe + dist/RAGPoC/_internal/... . release.yml zips the
@@ -254,6 +259,7 @@ coll = COLLECT(
 # _internal/, and .NET only ever looks for this file directly beside the executable. COLLECT
 # has already populated dist/RAGPoC/ by the time the spec reaches this line, so both the
 # release zip and the Inno Setup installer (which copy dist/RAGPoC/*) pick it up.
-from ragpoc.clr_host import CLR_HOST_CONFIG_XML
+if IS_WIN:
+    from ragpoc.clr_host import CLR_HOST_CONFIG_XML
 
-(Path(DISTPATH) / APP_NAME / f'{APP_NAME}.exe.config').write_text(CLR_HOST_CONFIG_XML, encoding='utf-8')
+    (Path(DISTPATH) / APP_NAME / f'{APP_NAME}.exe.config').write_text(CLR_HOST_CONFIG_XML, encoding='utf-8')

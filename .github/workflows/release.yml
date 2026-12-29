@@ -1,4 +1,4 @@
-name: Build and Release Multiplatform (Windows & Android)
+name: Build and Release Multiplatform (Windows, Linux & Android)
 
 # Push a version tag to publish a new update, e.g.:
 #   git tag v1.2.3
@@ -155,6 +155,62 @@ jobs:
           name: ragpoc-windows-assets
           path: dist/windows-artifacts/*
 
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Stamp version from tag into ragpoc/__init__.py
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          sed -i "s/__version__ = \".*\"/__version__ = \"$VERSION\"/" src/ragpoc/__init__.py
+          echo "Building Linux version $VERSION"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-linux.txt
+          # onnxruntime-genai is the local agent's inference engine (ragpoc/local_llm.py).
+          # Installed with --no-deps to keep it aligned with onnxruntime==1.24.4.
+          pip install --no-deps onnxruntime-genai==0.14.1
+
+      - name: Build Linux binary (onedir)
+        run: pyinstaller ragpoc.spec --clean --noconfirm
+
+      - name: Verify the frontend has no runtime CDN dependency
+        run: |
+          VENDOR="dist/RAGPoC/_internal/ragpoc/static/vendor"
+          for f in "app-deps.js" "bootstrap/bootstrap.min.css" "mermaid/mermaid.min.js" "fonts/fonts.css"; do
+            if [ ! -f "$VENDOR/$f" ]; then
+              echo "Error: $VENDOR/$f is missing from the build"
+              exit 1
+            fi
+          done
+          CONSOLE="dist/RAGPoC/_internal/ragpoc/templates/console.html"
+          if grep -En "[\"'(](https?:)?//(cdn\.jsdelivr\.net|esm\.sh|fonts\.googleapis\.com|fonts\.gstatic\.com)" "$CONSOLE"; then
+            echo "Error: console.html still loads assets from a CDN"
+            exit 1
+          fi
+          COUNT=$(find "$VENDOR" -type f | wc -l)
+          echo "OK: $COUNT vendored files shipped, console.html has no CDN references"
+
+      - name: Package release tar.gz
+        run: |
+          mkdir -p dist/linux-artifacts
+          chmod +x dist/RAGPoC/RAGPoC
+          tar -czf dist/linux-artifacts/RAGPoC-linux.tar.gz -C dist/RAGPoC .
+          ls -lh dist/linux-artifacts/RAGPoC-linux.tar.gz
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ragpoc-linux-assets
+          path: dist/linux-artifacts/*
+
   build-android:
     runs-on: ubuntu-latest
     steps:
@@ -205,7 +261,7 @@ jobs:
           path: dist/android-artifacts/*
 
   publish-release:
-    needs: [build-windows, build-android]
+    needs: [build-windows, build-linux, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -219,6 +275,12 @@ jobs:
           name: ragpoc-windows-assets
           path: dist
 
+      - name: Download Linux assets
+        uses: actions/download-artifact@v4
+        with:
+          name: ragpoc-linux-assets
+          path: dist
+
       - name: Download Android assets
         uses: actions/download-artifact@v4
         with:
@@ -228,7 +290,7 @@ jobs:
       - name: Compute SHA256 checksums
         run: |
           cd dist
-          sha256sum RAGPoC-windows.zip RAGPoC-Setup.exe RAGPoC-android.apk > SHA256SUMS.txt
+          sha256sum RAGPoC-windows.zip RAGPoC-Setup.exe RAGPoC-linux.tar.gz RAGPoC-android.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -237,6 +299,7 @@ jobs:
           files: |
             dist/RAGPoC-windows.zip
             dist/RAGPoC-Setup.exe
+            dist/RAGPoC-linux.tar.gz
             dist/RAGPoC-android.apk
             dist/SHA256SUMS.txt
           generate_release_notes: true
@@ -246,6 +309,9 @@ jobs:
             ### Windows
             - **RAGPoC-Setup.exe** — instalador recomendado para Windows (crea accesos directos e instala para el usuario actual).
             - **RAGPoC-windows.zip** — versión portable y paquete base del actualizador integrado en Windows.
+
+            ### Linux
+            - **RAGPoC-linux.tar.gz** — binario portable para Linux x86_64 (extraer y ejecutar `./RAGPoC`).
 
             ### Android
             - **RAGPoC-android.apk** — paquete instalable APK para móviles y tablets Android.
